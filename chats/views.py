@@ -1,11 +1,9 @@
 from rest_framework import generics, status, permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import extend_schema
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
-from .models import ChatSession, ChatMessage, AIRequest, AIResponse
+from .models import ChatSession, ChatMessage, AIResponse
 from .serializers import (
     ChatSessionSerializer,
     ChatSessionDetailSerializer,
@@ -14,15 +12,18 @@ from .serializers import (
     ChatMessageCreateSerializer,
     AIRequestCreateSerializer,
     AIRequestSerializer,
+    AIResponseSerializer,
     AIResponseFeedbackSerializer,
 )
+from common.mixins import UserOwnedQuerysetMixin, UserSessionMixin
 from services.gemini import GeminiService
 
 
 @extend_schema(tags=['Chats'])
-class ChatSessionListCreateView(generics.ListCreateAPIView):
+class ChatSessionListCreateView(UserOwnedQuerysetMixin, generics.ListCreateAPIView):
     """Список сессий и создание новой"""
     permission_classes = [permissions.IsAuthenticated]
+    model = ChatSession
 
     def get_serializer_class(self):
         if self.request.method == 'POST':
@@ -30,8 +31,7 @@ class ChatSessionListCreateView(generics.ListCreateAPIView):
         return ChatSessionSerializer
 
     def get_queryset(self):
-        return ChatSession.objects.filter(
-            user=self.request.user,
+        return super().get_queryset().filter(
             is_active=True
         ).order_by('-updated_at')
 
@@ -49,17 +49,15 @@ class ChatSessionListCreateView(generics.ListCreateAPIView):
 
 
 @extend_schema(tags=['Chats'])
-class ChatSessionDetailView(generics.RetrieveUpdateDestroyAPIView):
+class ChatSessionDetailView(UserOwnedQuerysetMixin, generics.RetrieveUpdateDestroyAPIView):
     """Детали, редактирование и удаление сессии"""
     permission_classes = [permissions.IsAuthenticated]
+    model = ChatSession
 
     def get_serializer_class(self):
         if self.request.method in ['PUT', 'PATCH']:
             return ChatSessionSerializer
         return ChatSessionDetailSerializer
-
-    def get_queryset(self):
-        return ChatSession.objects.filter(user=self.request.user)
 
     def destroy(self, request, *args, **kwargs):
         session = self.get_object()
@@ -69,14 +67,14 @@ class ChatSessionDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 
 @extend_schema(tags=['Chats'])
-class FavoriteChatListView(generics.ListAPIView):
+class FavoriteChatListView(UserOwnedQuerysetMixin, generics.ListAPIView):
     """Список избранных сессий"""
     serializer_class = ChatSessionSerializer
     permission_classes = [permissions.IsAuthenticated]
+    model = ChatSession
 
     def get_queryset(self):
-        return ChatSession.objects.filter(
-            user=self.request.user,
+        return super().get_queryset().filter(
             is_favorite=True
         ).order_by('-updated_at')
 
@@ -86,12 +84,12 @@ class FavoriteChatListView(generics.ListAPIView):
     request=None,
     responses={200: OpenApiParameter(name='is_favorite', type=bool, location='query')},
 )
-class ToggleFavoriteView(APIView):
+class ToggleFavoriteView(UserSessionMixin, APIView):
     """Добавить/убрать сессию из избранного"""
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, pk):
-        session = get_object_or_404(ChatSession, pk=pk, user=request.user)
+        session = self.get_user_session(pk=pk)
         session.is_favorite = not session.is_favorite
         session.save()
         return Response({
@@ -101,7 +99,7 @@ class ToggleFavoriteView(APIView):
 
 
 @extend_schema(tags=['Messages'])
-class ChatMessageListCreateView(generics.ListCreateAPIView):
+class ChatMessageListCreateView(UserSessionMixin, generics.ListCreateAPIView):
     """Сообщения сессии"""
     permission_classes = [permissions.IsAuthenticated]
 
@@ -110,20 +108,13 @@ class ChatMessageListCreateView(generics.ListCreateAPIView):
             return ChatMessageCreateSerializer
         return ChatMessageSerializer
 
-    def get_session(self):
-        return get_object_or_404(
-            ChatSession,
-            pk=self.kwargs['session_pk'],
-            user=self.request.user
-        )
-
     def get_queryset(self):
         return ChatMessage.objects.filter(
-            session=self.get_session()
+            session=self.get_user_session()
         ).order_by('timestamp')
 
     def create(self, request, *args, **kwargs):
-        session = self.get_session()
+        session = self.get_user_session()
         serializer = ChatMessageCreateSerializer(
             data=request.data,
             context={'session': session, 'request': request}
@@ -134,12 +125,14 @@ class ChatMessageListCreateView(generics.ListCreateAPIView):
             ChatMessageSerializer(message).data,
             status=status.HTTP_201_CREATED
         )
+
+
 @extend_schema(
     tags=['AI'],
     request=AIRequestCreateSerializer,
     responses=AIRequestSerializer,
 )
-class AIRequestCreateView(APIView):
+class AIRequestCreateView(UserSessionMixin, APIView):
     """
     Главный эндпоинт — отправить запрос к AI.
     Проверяет лимиты тарифа перед генерацией.
@@ -150,11 +143,7 @@ class AIRequestCreateView(APIView):
         return [permissions.IsAuthenticated(), WithinDailyLimit()]
 
     def post(self, request, session_pk):
-        session = get_object_or_404(
-            ChatSession,
-            pk=session_pk,
-            user=request.user
-        )
+        session = self.get_user_session()
 
         serializer = AIRequestCreateSerializer(
             data=request.data,
@@ -200,30 +189,24 @@ class AIRequestCreateView(APIView):
 
 
 @extend_schema(tags=['AI'])
-class AIResponseFeedbackView(generics.UpdateAPIView):
+class AIResponseFeedbackView(UserOwnedQuerysetMixin, generics.UpdateAPIView):
     """Лайк/дизлайк и избранное для ответа AI"""
     serializer_class = AIResponseFeedbackSerializer
     permission_classes = [permissions.IsAuthenticated]
     http_method_names = ['patch']
-
-    def get_queryset(self):
-        return AIResponse.objects.filter(
-            request__user=self.request.user
-        )
+    model = AIResponse
+    user_field = 'request__user'
 
 
 @extend_schema(tags=['AI'])
-class FavoriteResponseListView(generics.ListAPIView):
+class FavoriteResponseListView(UserOwnedQuerysetMixin, generics.ListAPIView):
     """Список избранных ответов AI"""
+    serializer_class = AIResponseSerializer
     permission_classes = [permissions.IsAuthenticated]
+    model = AIResponse
+    user_field = 'request__user'
 
     def get_queryset(self):
-        from .models import AIResponse
-        return AIResponse.objects.filter(
-            request__user=self.request.user,
+        return super().get_queryset().filter(
             is_favorite=True
         ).order_by('-created_at')
-
-    def get_serializer_class(self):
-        from .serializers import AIResponseSerializer
-        return AIResponseSerializer
