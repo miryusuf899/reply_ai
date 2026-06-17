@@ -1,7 +1,10 @@
+import logging
+
 from celery import shared_task
 from django.utils import timezone
-from django.conf import settings
-from datetime import date, timedelta
+from datetime import date
+
+logger = logging.getLogger(__name__)
 
 
 @shared_task(name='cleanup.delete_old_chats')
@@ -14,11 +17,16 @@ def delete_old_chats():
     from chats.models import ChatSession
 
     now = timezone.now()
-    deleted_count, _ = ChatSession.objects.filter(
-        is_favorite=False,
-        delete_after__lte=now,
-    ).delete()
+    try:
+        deleted_count, _ = ChatSession.objects.filter(
+            is_favorite=False,
+            delete_after__lte=now,
+        ).delete()
+    except Exception:
+        logger.exception('Failed to delete old chat sessions')
+        raise
 
+    logger.info('Deleted %d expired chat sessions', deleted_count)
     return f'Удалено сессий: {deleted_count}'
 
 
@@ -31,13 +39,18 @@ def reset_daily_counters():
     from users.models import UsageCounter
 
     today = date.today()
-    updated = UsageCounter.objects.exclude(
-        last_reset_daily=today
-    ).update(
-        daily_count=0,
-        last_reset_daily=today,
-    )
+    try:
+        updated = UsageCounter.objects.exclude(
+            last_reset_daily=today
+        ).update(
+            daily_count=0,
+            last_reset_daily=today,
+        )
+    except Exception:
+        logger.exception('Failed to reset daily counters')
+        raise
 
+    logger.info('Reset %d daily usage counters', updated)
     return f'Сброшено дневных счётчиков: {updated}'
 
 
@@ -51,11 +64,16 @@ def reset_monthly_counters():
 
     today = date.today()
     first_day = today.replace(day=1)
-    updated = UsageCounter.objects.exclude(
-        last_reset_monthly=first_day
-    ).update(
-        monthly_count=0,
-        last_reset_monthly=first_day,
-    )
+    try:
+        updated = UsageCounter.objects.exclude(
+            last_reset_monthly=first_day
+        ).update(
+            monthly_count=0,
+            last_reset_monthly=first_day,
+        )
+    except Exception:
+        logger.exception('Failed to reset monthly counters')
+        raise
 
+    logger.info('Reset %d monthly usage counters', updated)
     return f'Сброшено месячных счётчиков: {updated}'

@@ -1,4 +1,9 @@
+import logging
+
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework.permissions import BasePermission
+
+logger = logging.getLogger(__name__)
 
 
 class HasActiveSubscription(BasePermission):
@@ -10,7 +15,10 @@ class HasActiveSubscription(BasePermission):
             return False
         try:
             return request.user.subscription.is_active
+        except ObjectDoesNotExist:
+            return False
         except Exception:
+            logger.exception('Error checking subscription for user %s', request.user.pk)
             return False
 
 
@@ -23,7 +31,10 @@ class CanSaveFavorites(BasePermission):
             return False
         try:
             return request.user.subscription.plan.can_save_favorites
+        except ObjectDoesNotExist:
+            return False
         except Exception:
+            logger.exception('Error checking favorites permission for user %s', request.user.pk)
             return False
 
 
@@ -36,7 +47,10 @@ class CanUseTranslation(BasePermission):
             return False
         try:
             return request.user.subscription.plan.can_use_translation
+        except ObjectDoesNotExist:
+            return False
         except Exception:
+            logger.exception('Error checking translation permission for user %s', request.user.pk)
             return False
 
 
@@ -49,7 +63,10 @@ class CanChooseTone(BasePermission):
             return False
         try:
             return request.user.subscription.plan.can_choose_tone
+        except ObjectDoesNotExist:
+            return False
         except Exception:
+            logger.exception('Error checking tone permission for user %s', request.user.pk)
             return False
 
 
@@ -64,5 +81,8 @@ class WithinDailyLimit(BasePermission):
             usage = request.user.usage
             limit = request.user.subscription.plan.daily_request_limit
             return usage.daily_count < limit
+        except ObjectDoesNotExist:
+            return False
         except Exception:
+            logger.exception('Error checking daily limit for user %s', request.user.pk)
             return False

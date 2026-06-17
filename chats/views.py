@@ -1,8 +1,10 @@
+import logging
+
+import requests
 from rest_framework import generics, status, permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import extend_schema
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
 from .models import ChatSession, ChatMessage, AIRequest, AIResponse
@@ -17,6 +19,8 @@ from .serializers import (
     AIResponseFeedbackSerializer,
 )
 from services.gemini import GeminiService
+
+logger = logging.getLogger(__name__)
 
 
 @extend_schema(tags=['Chats'])
@@ -168,13 +172,36 @@ class AIRequestCreateView(APIView):
         )
 
         gemini = GeminiService()
-        result = gemini.generate_response(
-            messages=messages,
-            user_prompt=ai_request.user_prompt,
-            request_type=ai_request.request_type,
-            tone=ai_request.tone,
-            target_language=ai_request.target_language,
-        )
+        try:
+            result = gemini.generate_response(
+                messages=messages,
+                user_prompt=ai_request.user_prompt,
+                request_type=ai_request.request_type,
+                tone=ai_request.tone,
+                target_language=ai_request.target_language,
+            )
+        except requests.exceptions.Timeout:
+            return Response(
+                {'detail': 'Сервис AI не ответил вовремя. Попробуйте позже.'},
+                status=status.HTTP_504_GATEWAY_TIMEOUT,
+            )
+        except requests.exceptions.ConnectionError:
+            return Response(
+                {'detail': 'Не удалось подключиться к сервису AI. Попробуйте позже.'},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        except requests.exceptions.HTTPError as e:
+            logger.error('AI service HTTP error: %s', e)
+            return Response(
+                {'detail': 'Ошибка сервиса AI. Попробуйте позже.'},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        except Exception:
+            logger.exception('Unexpected error during AI generation')
+            return Response(
+                {'detail': 'Внутренняя ошибка при генерации ответа.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
         AIResponse.objects.create(
             request=ai_request,
@@ -191,7 +218,9 @@ class AIRequestCreateView(APIView):
             usage.total_requests += 1
             usage.save()
         except Exception:
-            pass
+            logger.exception(
+                'Failed to update usage counter for user %s', request.user.pk
+            )
 
         return Response(
             AIRequestSerializer(ai_request).data,

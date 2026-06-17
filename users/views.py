@@ -1,7 +1,10 @@
+import logging
+
 from rest_framework import generics, status, permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.exceptions import TokenError
 from django.contrib.auth import get_user_model
 from drf_spectacular.utils import extend_schema, extend_schema_view
 
@@ -16,6 +19,8 @@ from .serializers import (
 )
 
 User = get_user_model()
+
+logger = logging.getLogger(__name__)
 
 
 @extend_schema(tags=['Auth'])
@@ -45,13 +50,24 @@ class LogoutView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        refresh_token = request.data.get('refresh')
+        if not refresh_token:
+            return Response(
+                {'detail': 'Поле "refresh" обязательно.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
-            refresh_token = request.data['refresh']
             token = RefreshToken(refresh_token)
             token.blacklist()
-            return Response({'detail': 'Вы вышли из системы'}, status=status.HTTP_200_OK)
-        except Exception:
-            return Response({'detail': 'Неверный токен'}, status=status.HTTP_400_BAD_REQUEST)
+        except TokenError:
+            return Response(
+                {'detail': 'Неверный или истёкший токен.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(
+            {'detail': 'Вы вышли из системы'},
+            status=status.HTTP_200_OK,
+        )
 
 
 @extend_schema(tags=['Profile'])
@@ -105,11 +121,19 @@ class MySubscriptionView(generics.RetrieveAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_object(self):
+        free_plan = SubscriptionPlan.objects.filter(plan_type='free').first()
+        if free_plan is None:
+            logger.error(
+                'Free subscription plan missing from database; '
+                'run loaddata users/fixtures/plans.json'
+            )
+            raise SubscriptionPlan.DoesNotExist(
+                'Бесплатный тарифный план не найден. '
+                'Обратитесь к администратору.'
+            )
         subscription, created = UserSubscription.objects.get_or_create(
             user=self.request.user,
-            defaults={
-                'plan': SubscriptionPlan.objects.get(plan_type='free')
-            }
+            defaults={'plan': free_plan},
         )
         return subscription
 
