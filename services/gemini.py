@@ -1,6 +1,10 @@
+import logging
 import time
+
 import requests
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 
 class GeminiService:
@@ -115,12 +119,18 @@ class GeminiService:
 
         try:
             data = self._call_api(system_prompt, full_prompt)
-            generated_text = data['choices'][0]['message']['content']
-            tokens_used = data.get('usage', {}).get('total_tokens', 0)
-        except Exception as e:
-            generated_text = f'Ошибка генерации: {str(e)}'
-            tokens_used = 0
+        except requests.exceptions.Timeout:
+            logger.error('Groq API request timed out')
+            raise
+        except requests.exceptions.HTTPError as e:
+            logger.error('Groq API HTTP error: %s', e.response.status_code)
+            raise
+        except requests.exceptions.ConnectionError:
+            logger.error('Groq API connection failed')
+            raise
 
+        generated_text = data['choices'][0]['message']['content']
+        tokens_used = data.get('usage', {}).get('total_tokens', 0)
         time_ms = int((time.time() - start_time) * 1000)
 
         return {
@@ -144,5 +154,6 @@ class GeminiService:
                 prompt
             )
             return data['choices'][0]['message']['content']
-        except Exception:
+        except (requests.exceptions.RequestException, KeyError, IndexError) as e:
+            logger.warning('Chat context analysis failed: %s', e)
             return ''
