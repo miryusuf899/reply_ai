@@ -3,7 +3,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import get_user_model
-from drf_spectacular.utils import extend_schema, extend_schema_view
+from drf_spectacular.utils import extend_schema
 
 from .models import SubscriptionPlan, UserSubscription, UsageCounter
 from .serializers import (
@@ -14,6 +14,7 @@ from .serializers import (
     UserSubscriptionSerializer,
     UsageCounterSerializer,
 )
+from common.mixins import UserOwnedGetOrCreateMixin
 
 User = get_user_model()
 
@@ -99,29 +100,19 @@ class SubscriptionPlanListView(generics.ListAPIView):
 
 
 @extend_schema(tags=['Subscription'])
-class MySubscriptionView(generics.RetrieveAPIView):
+class MySubscriptionView(UserOwnedGetOrCreateMixin, generics.RetrieveAPIView):
     """Моя текущая подписка"""
     serializer_class = UserSubscriptionSerializer
     permission_classes = [permissions.IsAuthenticated]
+    user_owned_model = UserSubscription
 
-    def get_object(self):
-        subscription, created = UserSubscription.objects.get_or_create(
-            user=self.request.user,
-            defaults={
-                'plan': SubscriptionPlan.objects.get(plan_type='free')
-            }
-        )
-        return subscription
+    def get_user_owned_defaults(self):
+        return {'plan': SubscriptionPlan.objects.get(plan_type='free')}
 
 
 @extend_schema(tags=['Subscription'])
-class MyUsageView(generics.RetrieveAPIView):
+class MyUsageView(UserOwnedGetOrCreateMixin, generics.RetrieveAPIView):
     """Мой счётчик использования"""
     serializer_class = UsageCounterSerializer
     permission_classes = [permissions.IsAuthenticated]
-
-    def get_object(self):
-        counter, created = UsageCounter.objects.get_or_create(
-            user=self.request.user
-        )
-        return counter
+    user_owned_model = UsageCounter
