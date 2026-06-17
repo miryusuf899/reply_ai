@@ -184,14 +184,13 @@ class AIRequestCreateView(APIView):
             generation_time_ms=result['time_ms'],
         )
 
-        try:
-            usage = request.user.usage
-            usage.daily_count += 1
-            usage.monthly_count += 1
-            usage.total_requests += 1
-            usage.save()
-        except Exception:
-            pass
+        from django.db.models import F
+        from users.models import UsageCounter
+        UsageCounter.objects.filter(user=request.user).update(
+            daily_count=F('daily_count') + 1,
+            monthly_count=F('monthly_count') + 1,
+            total_requests=F('total_requests') + 1,
+        )
 
         return Response(
             AIRequestSerializer(ai_request).data,

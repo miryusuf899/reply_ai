@@ -36,6 +36,8 @@ class RegisterSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         if attrs['password'] != attrs['password2']:
             raise serializers.ValidationError({'password': 'Пароли не совпадают'})
+        from django.contrib.auth.password_validation import validate_password
+        validate_password(attrs['password'])
         return attrs
 
     def create(self, validated_data):

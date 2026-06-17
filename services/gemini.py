@@ -118,7 +118,10 @@ class GeminiService:
             generated_text = data['choices'][0]['message']['content']
             tokens_used = data.get('usage', {}).get('total_tokens', 0)
         except Exception as e:
-            generated_text = f'Ошибка генерации: {str(e)}'
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.exception('AI generation failed: %s', e)
+            generated_text = 'Ошибка генерации. Попробуйте позже.'
             tokens_used = 0
 
         time_ms = int((time.time() - start_time) * 1000)
